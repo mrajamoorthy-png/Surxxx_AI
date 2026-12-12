@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="ta">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#000000">
+<meta name="mobile-web-app-capable" content="yes">
+<title>தமிழ் AI</title>
+<script src="https://js.puter.com/v2/"></script>
+<style>
+:root{color-scheme:dark;--line:#2f2f2f;--acc:#3fbf9d}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;height:100dvh;display:flex;background:#000;color:#eee;font:16px/1.7 "Noto Sans Tamil",system-ui,sans-serif}
+button,input{font:inherit;color:#eee;background:#111;border:1px solid var(--line);border-radius:20px;padding:8px 14px}
+button.on,.go{background:var(--acc);color:#000;border-color:var(--acc)}
+#start{margin:auto;text-align:center;padding:20px}
+#app{flex:1;display:flex;min-width:0}
+aside{width:260px;background:#0b0b0b;padding:12px;display:flex;flex-direction:column;gap:8px}
+#list{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:4px}
+#list button{flex-shrink:0;text-align:left;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+main{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0}
+header{display:none;padding:8px;align-items:center;gap:10px}
+#chat{flex:1;overflow-y:auto;padding:16px max(14px,calc(50% - 370px))}
+#chat:empty::before{content:"என்ன உதவி வேண்டும்?";display:block;text-align:center;margin-top:28vh;font-size:24px}
+.msg{margin:0 0 18px;white-space:pre-wrap;overflow-wrap:anywhere}
+.me{margin-left:auto;background:#222;padding:8px 16px;border-radius:18px;width:fit-content;max-width:85%}
+.msg img{display:block;max-width:100%;border-radius:12px}
+.msg a{color:var(--acc)}
+pre{background:#111;padding:12px;border-radius:10px;overflow:auto;white-space:pre}
+footer{padding:8px;width:min(760px,100%);margin:auto}
+.row{display:flex;gap:6px;margin-top:6px}
+#q{flex:1;min-width:0}
+@media(max-width:700px){header{display:flex}aside{position:fixed;inset:0 auto 0 0;z-index:2;display:none}aside.open{display:flex}}
+</style>
+</head>
+<body>
+<div id="start">
+  <h1>தமிழ் AI</h1>
+  <button class="go" id="login">Google மூலம் உள்நுழை</button>
+  <p id="status"></p>
+</div>
+<div id="app" hidden>
+  <aside id="side">
+    <button id="new">+ புதிய உரையாடல்</button>
+    <div id="list"></div>
+    <small id="who"></small>
+    <small id="count"></small>
+    <button id="voice">குரல்: ஆஃப்</button>
+    <button id="logout">வெளியேறு</button>
+  </aside>
+  <main>
+    <header><button id="menu" aria-label="பட்டி">☰</button><b>தமிழ் AI</b></header>
+    <div id="chat"></div>
+    <footer>
+      <div class="row">
+        <button id="plus">+ படம் சேர்</button>
+        <button id="imgmode">🖼 படம் உருவாக்கு</button>
+        <input id="file" type="file" accept="image/*" hidden>
+      </div>
+      <div class="row">
+        <button id="mic" aria-label="பேசு">🎤</button>
+        <input id="q" placeholder="கேளுங்கள்">
+        <button class="go" id="send">அனுப்பு</button>
+      </div>
+    </footer>
+  </main>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const LIMIT = 200;
+const SYSTEM = {role: 'system', content: 'எப்போதும் தமிழில், எளிமையாகவும் சுருக்கமாகவும் நேரடியாகவும் பதில் சொல். இயல்பாக மரியாதையாகப் பேசு. பயனர் ஜாலியாகப் பேசினால் மட்டும் நீயும் ஜாலியாகப் பேசி "லூசு", "எருமை" போன்ற லேசான செல்லத் திட்டுகளைச் சேர். ஆபாசமும் கடும் கெட்ட வார்த்தைகளும் வேண்டாம். Code-ஐ ஆங்கிலத்தில் ``` குறிகளுக்குள் முழுமையாக எழுது.'};
+let user = '', db, chats = [], current = null, file = null, busy = false, imageMode = false, voice = false;
+
+const toDataURL = blob => new Promise(res => { const f = new FileReader(); f.onload = () => res(f.result); f.readAsDataURL(blob); });
+function used() {
+  const day = new Date().toDateString();
+  let u;
+  try { u = JSON.parse(localStorage.getItem('use:' + user)); } catch (e) {}
+  return u && u.day === day ? u : {day, n: 0};
+}
+function showCount() { $('count').textContent = `இன்றைய படங்கள் ${used().n}/${LIMIT}`; }
+function down() { $('chat').scrollTop = $('chat').scrollHeight; }
+function render(box, text) {
+  box.textContent = '';
+  text.split('```').forEach((part, i) => {
+    const el = document.createElement(i % 2 ? 'pre' : 'span');
+    el.textContent = i % 2 ? part.replace(/^[\w+#-]*\n/, '') : part;
+    box.append(el);
+  });
+}
+function picture(src, box) {
+  const img = new Image(), a = document.createElement('a');
+  img.src = a.href = src;
+  a.download = 'image-' + Date.now() + '.png';
+  a.textContent = '⬇ பதிவிறக்கு';
+  box.append(img, a);
+}
+function add(text, me) {
+  const d = document.createElement('div');
+  d.className = 'msg' + (me ? ' me' : '');
+  render(d, text);
+  $('chat').append(d);
+  down();
+  return d;
+}
+function keep(chat, item) {
+  chat.items.push(item);
+  if (db) db.transaction('chats', 'readwrite').objectStore('chats').put(chat);
+}
+function showList() {
+  $('list').textContent = '';
+  chats.filter(c => c.user === user).reverse().forEach(c => {
+    const b = document.createElement('button');
+    b.textContent = c.title;
+    b.onclick = () => {
+      if (busy) return;
+      current = c;
+      $('chat').textContent = '';
+      c.items.forEach(m => { const box = add(m.text || '', m.me); if (m.src) picture(m.src, box); });
+      $('side').classList.remove('open');
+    };
+    $('list').append(b);
+  });
+}
+async function enter() {
+  const info = await puter.auth.getUser();
+  user = info.username;
+  $('who').textContent = info.email || user;
+  $('start').hidden = true;
+  $('app').hidden = false;
+  showCount();
+  const req = indexedDB.open('tamil-ai', 1);
+  req.onupgradeneeded = () => req.result.createObjectStore('chats', {keyPath: 'id'});
+  req.onsuccess = () => {
+    db = req.result;
+    db.transaction('chats').objectStore('chats').getAll().onsuccess = e => { chats = e.target.result; showList(); };
+  };
+}
+function speak(text) {
+  speechSynthesis.cancel();
+  if (!voice) return;
+  const u = new SpeechSynthesisUtterance(text.replace(/```[\s\S]*?```/g, ' '));
+  u.lang = 'ta-IN';
+  speechSynthesis.speak(u);
+}
+async function send() {
+  const text = $('q').value.trim();
+  if (!text || busy) return;
+  busy = true;
+  $('q').value = '';
+  const source = file;
+  file = null; $('file').value = ''; $('plus').textContent = '+ படம் சேர்';
+  if (!current) { current = {id: Date.now(), user, title: text.slice(0, 30), items: []}; chats.push(current); showList(); }
+  const chat = current;
+  const history = [SYSTEM, ...chat.items.filter(m => m.text).slice(-12).map(m => ({role: m.me ? 'user' : 'assistant', content: m.text}))];
+  const mine = add(text, true);
+  const original = source ? await toDataURL(source) : null;
+  if (original) picture(original, mine);
+  keep(chat, {me: true, text, src: original});
+  const box = add('…');
+  try {
+    const wantsImage = imageMode || source || (/(படம்|இமேஜ்|image|photo|padam)/i.test(text) && /(வரை|உருவாக்|create|generate|draw|venum|வேண்டும்|வேணும்)/i.test(text));
+    if (wantsImage) {
+      if (used().n >= LIMIT) box.textContent = 'இன்றைய 200 பட வரம்பு முடிந்தது. நாளை வாருங்கள்.';
+      else {
+        const options = source ? {model: 'google/gemini-3-pro-image', input_image: source, input_image_mime_type: source.type} : {};
+        const img = await puter.ai.txt2img(text, options);
+        const src = await fetch(img.src).then(r => r.blob()).then(toDataURL).catch(() => img.src);
+        box.textContent = '';
+        picture(src, box);
+        keep(chat, {src});
+        const u = used(); u.n++;
+        try { localStorage.setItem('use:' + user, JSON.stringify(u)); } catch (e) {}
+        showCount();
+      }
+    } else {
+      history.push({role: 'user', content: text});
+      let answer = '';
+      for await (const part of await puter.ai.chat(history, {stream: true})) {
+        answer += part?.text || '';
+        render(box, answer);
+        down();
+      }
+      keep(chat, {text: answer});
+      speak(answer);
+    }
+  } catch (e) {
+    box.textContent = 'பதில் வரவில்லை. Puter இலவச அளவு முடிந்திருக்கலாம்.';
+  }
+  busy = false;
+}
+
+$('login').onclick = async () => {
+  try { await puter.auth.signIn(); await enter(); }
+  catch (e) { $('status').textContent = 'உள்நுழைவு நிறைவடையவில்லை.'; }
+};
+$('logout').onclick = () => { speechSynthesis.cancel(); puter.auth.signOut(); location.reload(); };
+$('send').onclick = send;
+$('q').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) send(); };
+$('new').onclick = () => { if (busy) return; current = null; $('chat').textContent = ''; $('side').classList.remove('open'); };
+$('menu').onclick = () => $('side').classList.toggle('open');
+$('chat').onclick = () => $('side').classList.remove('open');
+$('plus').onclick = () => $('file').click();
+$('file').onchange = () => { file = $('file').files[0] || null; if (file) $('plus').textContent = '✓ படம் சேர்ந்தது'; };
+$('imgmode').onclick = () => { imageMode = !imageMode; $('imgmode').classList.toggle('on', imageMode); };
+$('voice').onclick = () => { voice = !voice; $('voice').textContent = 'குரல்: ' + (voice ? 'ஆன்' : 'ஆஃப்'); if (!voice) speechSynthesis.cancel(); };
+const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (!Rec) $('mic').hidden = true;
+else $('mic').onclick = () => {
+  const r = new Rec();
+  r.lang = 'ta-IN';
+  r.onresult = e => { $('q').value = e.results[0][0].transcript; send(); };
+  r.start();
+};
+if (puter.auth.isSignedIn()) enter();
+</script>
+</body>
+</html>
